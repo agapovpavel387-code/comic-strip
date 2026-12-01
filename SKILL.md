@@ -27,17 +27,23 @@ image models, so a single key covers both.
 ## How to run it
 
 ```bash
-POLLINATIONS_API_KEY=sk_... node scripts/make-comic.mjs "a robot barista opens a cafe on Mars"
+node scripts/make-comic.mjs "a robot barista opens a cafe on Mars"
 ```
 
+- **Sign-in comes first, and it is Pollinations Pay.** With no key in the
+  environment the script asks for a device code, prints a
+  `https://enter.pollinations.ai/device?user_code=…` link plus the code, and
+  waits for the reader to approve it in a browser. The approved token is cached
+  in `~/.comic-strip/token.json` and reused until it expires, so the reader
+  never pastes a key and never shares one.
+- `POLLINATIONS_API_KEY=sk_...` is only for automation and CI: when it is set,
+  the script skips sign-in.
 - The premise is the whole argument. Keep it one sentence; the text model
   decides the three beats.
 - Output goes to `out/` by default: `panel-1.png`…`panel-3.png` and
   `strip.html` (relative image paths, no build step, opens in any browser).
-- `COMIC_OUT=dir`, `COMIC_TEXT_MODEL`, `COMIC_IMAGE_MODEL` override the
-  defaults.
-- Get a key at <https://enter.pollinations.ai/keys>, or run `polli auth login`
-  and use the key the CLI stores.
+- `COMIC_OUT=dir`, `COMIC_TEXT_MODEL`, `COMIC_IMAGE_MODEL`, `COMIC_SEED` and
+  `COMIC_CLIENT_ID` override the defaults.
 
 ## What to hand back to the user
 

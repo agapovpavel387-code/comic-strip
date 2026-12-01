@@ -1,22 +1,87 @@
 #!/usr/bin/env node
 // Turn a one-line premise into a three-panel comic strip.
-// Usage: POLLINATIONS_API_KEY=sk_... node scripts/make-comic.mjs "premise"
-import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+// Usage: node scripts/make-comic.mjs "premise"
+// Signs in through Pollinations Pay (device flow) unless POLLINATIONS_API_KEY is set.
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
 
 const API = "https://gen.pollinations.ai";
+const ENTER = "https://enter.pollinations.ai";
 const TEXT_MODEL = process.env.COMIC_TEXT_MODEL || "openai/gpt-5.4-nano";
 const IMAGE_MODEL = process.env.COMIC_IMAGE_MODEL || "flux";
 const OUT = process.env.COMIC_OUT || "out";
 const seed = Number(process.env.COMIC_SEED || Date.now() % 100000);
+const TOKEN_FILE = join(homedir(), ".comic-strip", "token.json");
 
-const key = process.env.POLLINATIONS_API_KEY;
-if (!key) {
-    console.error(
-        "POLLINATIONS_API_KEY is not set. Get one at https://enter.pollinations.ai/keys",
-    );
-    process.exit(1);
+function cachedToken() {
+    try {
+        const saved = JSON.parse(readFileSync(TOKEN_FILE, "utf8"));
+        if (
+            saved.access_token &&
+            (!saved.expires_at || Date.now() < saved.expires_at - 60_000)
+        ) {
+            return saved.access_token;
+        }
+    } catch {
+        /* no usable cache yet */
+    }
+    return null;
 }
+
+/** Pollinations Pay for a headless skill: approve once in the browser, spend your own Pollen. */
+async function deviceSignIn() {
+    const body = process.env.COMIC_CLIENT_ID
+        ? { client_id: process.env.COMIC_CLIENT_ID }
+        : {};
+    const codeResponse = await fetch(`${ENTER}/api/device/code`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+    });
+    if (!codeResponse.ok) {
+        throw new Error(
+            `sign-in failed: HTTP ${codeResponse.status} ${await codeResponse.text()}`,
+        );
+    }
+    const code = await codeResponse.json();
+    console.log(
+        "Sign in to Pollinations to pay from your own Pollen:\n" +
+            `  ${code.verification_uri_complete || code.verification_uri}\n` +
+            `  code: ${code.user_code}\nWaiting for approval…`,
+    );
+    const deadline = Date.now() + (code.expires_in || 900) * 1000;
+    while (Date.now() < deadline) {
+        await new Promise((resolve) =>
+            setTimeout(resolve, (code.interval || 5) * 1000),
+        );
+        const tokenResponse = await fetch(`${ENTER}/api/device/token`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ device_code: code.device_code }),
+        });
+        const token = await tokenResponse.json().catch(() => ({}));
+        if (token.access_token) {
+            mkdirSync(dirname(TOKEN_FILE), { recursive: true });
+            writeFileSync(
+                TOKEN_FILE,
+                JSON.stringify({
+                    access_token: token.access_token,
+                    expires_at: Date.now() + (token.expires_in || 604800) * 1000,
+                }),
+            );
+            return token.access_token;
+        }
+        if (token.error && token.error !== "authorization_pending") {
+            throw new Error(`sign-in failed: ${token.error}`);
+        }
+    }
+    throw new Error("sign-in timed out; run the script again");
+}
+
+// polli-authenticated or env key first, so CI and automation stay non-interactive.
+const key =
+    process.env.POLLINATIONS_API_KEY || cachedToken() || (await deviceSignIn());
 const premise =
     process.argv.slice(2).join(" ").trim() ||
     "a robot barista opens a cafe on Mars";
